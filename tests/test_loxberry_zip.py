@@ -127,7 +127,7 @@ class TestLoxBerryZip(unittest.TestCase):
             'ces-row-highlight',
             'URL kopieren',
             'TXT-Endpoints',
-            'href="help.php"',
+            'onclick="window.location.href=\'help.php\'"',
             'Hilfe &amp; Anleitung',
         ):
             self.assertIn(marker, text)

@@ -745,7 +745,7 @@ if (class_exists('LBWeb')) {
       <button class="ces-btn primary" type="submit" name="action" value="save">Speichern &amp; neu starten</button>
       <button class="ces-btn" type="submit" name="action" value="test">ICS testen</button>
       <button class="ces-btn" type="submit" name="action" value="restart">Nur neu starten</button>
-      <a class="ces-btn" href="help.php" style="text-decoration:none;">Hilfe &amp; Anleitung</a>
+      <button class="ces-btn" type="button" onclick="window.location.href='help.php'">Hilfe &amp; Anleitung</button>
     </div>
 
     <div class="ces-section">

@@ -20,7 +20,7 @@ import recurring_ical_events
 # -----------------------------------------------------------------------------
 
 CONFIG_PATH = os.getenv("CALDAV_CONFIG", "config.yaml")
-APP_VERSION = "1.0.31"
+APP_VERSION = "1.0.32"
 SERVICE_NAME = "caldav_extended_service"
 DASHBOARD_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="96" fill="#69c350"/>
