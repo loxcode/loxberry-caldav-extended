@@ -3,7 +3,10 @@
 LoxBerry-Plugin und HTTP-Service für Nextcloud/ICS-Kalenderdaten im
 CalDAV4Lox-kompatiblen JSON-Format.
 
-## Funktionen in Version 1.0.30
+## Funktionen in Version 1.0.31
+
+- GitHub-Repository und Autoupdate-URLs auf
+  `loxberry-caldav-extended` umgestellt.
 
 - Technische Plugin-ID, Ordnername und Release-ZIP verwenden jetzt
   durchgehend `caldav_extended_service`.

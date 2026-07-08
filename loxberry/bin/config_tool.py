@@ -294,7 +294,7 @@ def test_calendar(path):
             continue
         timeout = float(cal.get("timeout_seconds", 30) or 30)
         req = urllib.request.Request(
-            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.30"})
+            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.31"})
         user = cal.get("username") or ""
         password = cal.get("password") or ""
         if user and password:
