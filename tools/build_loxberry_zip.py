@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""Build the installable LoxBerry ZIP for CalDAV Extended."""
+import configparser
+import pathlib
+import shutil
+import tempfile
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def plugin_version() -> str:
+    cp = configparser.ConfigParser()
+    cp.read(ROOT / "loxberry" / "plugin.cfg")
+    return cp["PLUGIN"]["VERSION"]
+
+
+def build_zip(version=None) -> pathlib.Path:
+    version = version or plugin_version()
+    dist = ROOT / "dist"
+    dist.mkdir(exist_ok=True)
+    out = dist / f"caldav_extended_service-{version}.zip"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = pathlib.Path(tmp) / "plugin"
+        shutil.copytree(ROOT / "loxberry", stage)
+        shutil.copy2(ROOT / "app.py", stage / "bin" / "app.py")
+        shutil.copy2(ROOT / "requirements.txt", stage / "bin" / "requirements.txt")
+        license_file = ROOT / "LICENSE"
+        if not license_file.exists():
+            license_file = ROOT.parents[0] / "LICENSE"
+        if license_file.exists():
+            shutil.copy2(license_file, stage / "LICENSE")
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(stage.rglob("*")):
+                if f.is_file():
+                    if "__pycache__" in f.parts or f.suffix == ".pyc":
+                        continue
+                    z.write(f, f.relative_to(stage))
+    return out
+
+
+if __name__ == "__main__":
+    print(build_zip())

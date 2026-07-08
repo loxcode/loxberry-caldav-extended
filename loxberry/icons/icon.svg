@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#69c350"/>
+  <!-- Kalenderblatt -->
+  <rect x="96" y="142" width="320" height="254" rx="22" fill="#ffffff"/>
+  <rect x="126" y="198" width="260" height="24" rx="8" fill="#cfe9c2"/>
+  <!-- Binder -->
+  <rect x="154" y="104" width="28" height="84" rx="8" fill="#17324d"/>
+  <rect x="330" y="104" width="28" height="84" rx="8" fill="#17324d"/>
+  <!-- Termine -->
+  <circle cx="166" cy="266" r="18" fill="#69c350"/>
+  <circle cx="226" cy="266" r="18" fill="#69c350"/>
+  <circle cx="286" cy="266" r="18" fill="#f2a900"/>
+  <circle cx="166" cy="326" r="18" fill="#69c350"/>
+  <circle cx="226" cy="326" r="18" fill="#69c350"/>
+  <path d="M284 334h72" stroke="#69c350" stroke-width="22" stroke-linecap="round"/>
+  <circle cx="356" cy="334" r="11" fill="#17324d"/>
+</svg>

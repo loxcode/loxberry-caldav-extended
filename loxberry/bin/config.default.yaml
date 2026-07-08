@@ -1,0 +1,41 @@
+service:
+  host: "0.0.0.0"
+  port: 5000
+  cache_ttl_seconds: 60
+  timezone: "Europe/Berlin"
+  dashboard_fwdays: 7
+  dashboard_options:
+    - 7
+    - 14
+    - 30
+  dashboard_refresh_seconds: 60
+  loxone_default_fwdays: 30
+  gunicorn_workers: 1
+  gunicorn_timeout: 120
+  api_user: ""
+  api_pass: ""
+
+calendar:
+  name: "Default"
+  ics_url: ""
+  username: ""
+  password: ""
+  timeout_seconds: 30
+
+calendars:
+  - name: "Default"
+    enabled: true
+    ics_url: ""
+    username: ""
+    password: ""
+    timeout_seconds: 30
+
+rooms: {}
+
+groups: {}
+
+parsing:
+  use_prefixes: false
+  match_fields:
+    - summary
+    - location
