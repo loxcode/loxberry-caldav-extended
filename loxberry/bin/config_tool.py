@@ -391,7 +391,7 @@ def test_calendar(path):
                     "detected": detected_as_lists(detected),
                     "error": f"Kalender '{cal.get('name', 'Kalender')}' hat keine gueltige HTTP(S)-URL"}
         req = urllib.request.Request(
-            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.34"})
+            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.35"})
         user = cal.get("username") or ""
         password = cal.get("password") or ""
         if user and password:

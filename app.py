@@ -23,7 +23,7 @@ import recurring_ical_events
 # -----------------------------------------------------------------------------
 
 CONFIG_PATH = os.getenv("CALDAV_CONFIG", "config.yaml")
-APP_VERSION = "1.0.34"
+APP_VERSION = "1.0.35"
 SERVICE_NAME = "caldav_extended_service"
 MAX_FWDAYS = 366
 MAX_REQUESTED_ROOMS = 128
