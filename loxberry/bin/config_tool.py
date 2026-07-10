@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 import base64
 import json
+import os
 import pathlib
 import re
 import sys
+import tempfile
 import unicodedata
+import urllib.error
+import urllib.parse
 import urllib.request
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
 
 ROOM_IDS = [f"Raum{i}" for i in range(1, 13)]
 MASK = "******"
+MAX_FWDAYS = 366
+DEFAULT_MAX_ICS_BYTES = 5 * 1024 * 1024
 GENERATED_GROUPS = {
     "Alle": ROOM_IDS,
     "AlleOben": ROOM_IDS[6:],
@@ -38,6 +45,51 @@ def split_values(text):
     return values
 
 
+def bounded_int(value, default, minimum, maximum):
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def bounded_float(value, default, minimum, maximum):
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def valid_http_url(value):
+    try:
+        parts = urllib.parse.urlsplit(str(value or ""))
+    except ValueError:
+        return False
+    return (parts.scheme.lower() in ("http", "https") and bool(parts.hostname)
+            and parts.username is None and parts.password is None)
+
+
+class SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urllib.parse.urlsplit(req.full_url)
+        new = urllib.parse.urlsplit(newurl)
+        old_port = old.port or (443 if old.scheme == "https" else 80)
+        new_port = new.port or (443 if new.scheme == "https" else 80)
+        same_host = old.hostname == new.hostname
+        secure_transition = old.scheme == new.scheme or (
+            old.scheme == "http" and new.scheme == "https")
+        same_endpoint = same_host and (
+            (old.scheme == new.scheme and old_port == new_port)
+            or (old.scheme == "http" and new.scheme == "https"
+                and old_port == 80 and new_port == 443)
+        )
+        if not same_endpoint or not secure_transition:
+            raise urllib.error.HTTPError(
+                req.full_url, code, "unsafe calendar redirect", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def default_rooms():
     return {}
 
@@ -55,8 +107,10 @@ def default_config():
             "loxone_default_fwdays": 30,
             "gunicorn_workers": 1,
             "gunicorn_timeout": 120,
+            "max_ics_bytes": DEFAULT_MAX_ICS_BYTES,
             "api_user": "",
             "api_pass": "",
+            "allow_unauthenticated": False,
         },
         "calendar": {
             "name": "Default",
@@ -122,7 +176,8 @@ def normalize_calendars(cfg):
                 "ics_url": str(item.get("ics_url") or ""),
                 "username": str(item.get("username") or ""),
                 "password": str(item.get("password") or ""),
-                "timeout_seconds": int(item.get("timeout_seconds") or 30),
+                "timeout_seconds": bounded_float(
+                    item.get("timeout_seconds", 30), 30.0, 1.0, 120.0),
             })
 
     legacy = cfg.get("calendar") if isinstance(cfg.get("calendar"), dict) else {}
@@ -133,7 +188,8 @@ def normalize_calendars(cfg):
             "ics_url": str(legacy.get("ics_url") or ""),
             "username": str(legacy.get("username") or ""),
             "password": str(legacy.get("password") or ""),
-            "timeout_seconds": int(legacy.get("timeout_seconds") or 30),
+            "timeout_seconds": bounded_float(
+                legacy.get("timeout_seconds", 30), 30.0, 1.0, 120.0),
         }]
     return calendars
 
@@ -161,8 +217,26 @@ def merge_defaults(cfg):
             "timeout_seconds": first.get("timeout_seconds", 30),
         })
     merged["service"]["dashboard_options"] = [
-        int(v) for v in split_values(merged["service"].get("dashboard_options", [7, 14, 30]))
+        bounded_int(v, 7, 0, MAX_FWDAYS)
+        for v in split_values(merged["service"].get("dashboard_options", [7, 14, 30]))
     ] or [7, 14, 30]
+    service = merged["service"]
+    service["port"] = bounded_int(service.get("port"), 5000, 1, 65535)
+    service["cache_ttl_seconds"] = bounded_int(
+        service.get("cache_ttl_seconds"), 60, 5, 86400)
+    service["dashboard_fwdays"] = bounded_int(
+        service.get("dashboard_fwdays"), 7, 0, MAX_FWDAYS)
+    refresh = bounded_int(service.get("dashboard_refresh_seconds"), 60, 0, 86400)
+    service["dashboard_refresh_seconds"] = 0 if refresh == 0 else max(10, refresh)
+    service["loxone_default_fwdays"] = bounded_int(
+        service.get("loxone_default_fwdays"), 30, 0, MAX_FWDAYS)
+    service["gunicorn_workers"] = bounded_int(
+        service.get("gunicorn_workers"), 1, 1, 2)
+    service["gunicorn_timeout"] = bounded_int(
+        service.get("gunicorn_timeout"), 120, 10, 300)
+    service["max_ics_bytes"] = bounded_int(
+        service.get("max_ics_bytes"), DEFAULT_MAX_ICS_BYTES,
+        64 * 1024, 50 * 1024 * 1024)
     merged["parsing"]["match_fields"] = split_values(
         merged["parsing"].get("match_fields", ["summary", "location"])
     ) or ["summary"]
@@ -234,10 +308,29 @@ def preserve_secrets(old, new, payload):
 def save_config(path, payload):
     old = load_config(path)
     cfg = preserve_secrets(old, merge_defaults(payload), payload)
+    timezone_name = str(cfg.get("service", {}).get("timezone", "Europe/Berlin"))
+    try:
+        ZoneInfo(timezone_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ValueError(f"Unbekannte Zeitzone: {timezone_name}") from exc
+    for cal in cfg.get("calendars", []):
+        url = str(cal.get("ics_url") or "")
+        if url and not valid_http_url(url):
+            raise ValueError(
+                f"Kalender '{cal.get('name', 'Kalender')}' braucht eine gueltige HTTP(S)-URL")
     p = pathlib.Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".config.", dir=str(p.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            yaml.safe_dump(cfg, f, sort_keys=False, allow_unicode=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, p)
+    finally:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
     return cfg
 
 
@@ -292,16 +385,30 @@ def test_calendar(path):
     for cal in cfg.get("calendars", []):
         if not cal.get("enabled") or not cal.get("ics_url"):
             continue
-        timeout = float(cal.get("timeout_seconds", 30) or 30)
+        timeout = bounded_float(cal.get("timeout_seconds", 30), 30.0, 1.0, 120.0)
+        if not valid_http_url(cal["ics_url"]):
+            return {"ok": False, "calendars": results, "events": 0, "bytes": 0,
+                    "detected": detected_as_lists(detected),
+                    "error": f"Kalender '{cal.get('name', 'Kalender')}' hat keine gueltige HTTP(S)-URL"}
         req = urllib.request.Request(
-            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.32"})
+            cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.34"})
         user = cal.get("username") or ""
         password = cal.get("password") or ""
         if user and password:
             token = base64.b64encode(f"{user}:{password}".encode("utf-8")).decode("ascii")
             req.add_header("Authorization", f"Basic {token}")
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
+        try:
+            opener = urllib.request.build_opener(SameOriginRedirectHandler())
+            with opener.open(req, timeout=timeout) as resp:
+                data = resp.read(cfg["service"]["max_ics_bytes"] + 1)
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            return {"ok": False, "calendars": results, "events": 0, "bytes": 0,
+                    "detected": detected_as_lists(detected),
+                    "error": f"Kalender '{cal.get('name', 'Kalender')}' nicht erreichbar ({type(exc).__name__})"}
+        if len(data) > cfg["service"]["max_ics_bytes"]:
+            return {"ok": False, "calendars": results, "events": 0, "bytes": 0,
+                    "detected": detected_as_lists(detected),
+                    "error": f"Kalender '{cal.get('name', 'Kalender')}' ist groesser als erlaubt"}
         text = data.decode("utf-8", errors="replace")
         merge_detected(detected, detect_calendar_labels(text))
         results.append({
@@ -481,4 +588,8 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    try:
+        main(sys.argv)
+    except Exception as exc:
+        print(json.dumps({"error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1)

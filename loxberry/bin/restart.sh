@@ -17,17 +17,39 @@ GUNICORN="$VENV/bin/gunicorn"
 
 mkdir -p "$DATA" "$LOGDIR"
 
+if [ -f "$LOG" ] && [ "$(wc -c < "$LOG")" -gt 5242880 ]; then
+    mv -f "$LOG" "$LOG.1"
+fi
+
+stop_service_pid() {
+    candidate="$1"
+    case "$candidate" in ''|*[!0-9]*) return 0 ;; esac
+    kill -0 "$candidate" 2>/dev/null || return 0
+    cmdline="$(tr '\0' ' ' < "/proc/$candidate/cmdline" 2>/dev/null || true)"
+    case "$cmdline" in
+        *gunicorn*"$BIN"*app:app*)
+            kill "$candidate" 2>/dev/null || true
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+                kill -0 "$candidate" 2>/dev/null || return 0
+                sleep 0.2
+            done
+            kill -KILL "$candidate" 2>/dev/null || true
+            ;;
+        *) echo "PID $candidate gehoert nicht zu CalDAV Extended; Prozess bleibt unangetastet." >&2 ;;
+    esac
+}
+
 if [ -f "$PID" ]; then
     OLD_PID="$(cat "$PID" 2>/dev/null || true)"
-    if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
-        kill "$OLD_PID" 2>/dev/null || true
-        sleep 2
-    fi
+    stop_service_pid "$OLD_PID"
     rm -f "$PID"
 fi
 
-pkill -f "$BIN/app.py" 2>/dev/null || true
-pkill -f "gunicorn.*$BIN.*app:app" 2>/dev/null || true
+# Alte Versionen hatten teilweise keine PID-Datei. Nur exakt auf diesen
+# Plugin-Pfad passende Gunicorn-Master werden als Migration beendet.
+for old_pid in $(pgrep -f "gunicorn.*$BIN.*app:app" 2>/dev/null || true); do
+    stop_service_pid "$old_pid"
+done
 
 if [ ! -x "$GUNICORN" ]; then
     echo "Python-Umgebung fehlt: $VENV" >&2
@@ -50,7 +72,7 @@ CALDAV_CONFIG="$CONFIG" CALDAV_PORT="$PORT" "$GUNICORN" \
     --bind "0.0.0.0:$PORT" \
     --workers "$WORKERS" \
     --timeout "$TIMEOUT" \
-    --access-logfile "$LOG" \
+    --access-logfile /dev/null \
     --error-logfile "$LOG" \
     --pid "$PID" \
     --daemon \

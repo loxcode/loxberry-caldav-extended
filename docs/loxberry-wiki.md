@@ -18,9 +18,9 @@ Diese Werte muessen im Wiki unterhalb des Editorfensters in den
 | Autor | LOXCODE |
 | Logo | `plugins:caldav_extended:icon_128.png` |
 | Status | STABLE |
-| Version | 1.0.32 |
-| Min. LB Version | 2.0.0 |
-| Release Download | https://github.com/loxcode/loxberry-caldav-extended/releases/download/v1.0.32/caldav_extended_service-1.0.32.zip |
+| Version | 1.0.34 |
+| Min. LB Version | 3.0.0 |
+| Release Download | https://github.com/loxcode/loxberry-caldav-extended/releases/download/v1.0.34/caldav_extended_service-1.0.34.zip |
 | Pre-Release Download |  |
 | Beschreibung | CalDAV Extended stellt Nextcloud- und ICS-Kalender als Loxone-kompatiblen HTTP-Service bereit und erkennt Raeume, Aliase und Gruppen aus Terminen. |
 | Sprachen | DE |
@@ -56,7 +56,7 @@ CalDAV Extended ist ein LoxBerry-Plugin und HTTP-Service fuer Nextcloud- und ICS
 
 ===== Voraussetzungen =====
 
-  * LoxBerry 2.x oder neuer
+  * LoxBerry 3.0 oder neuer mit Python 3.9+
   * Erreichbare ICS- oder Nextcloud-Kalender-URL
   * Optional Kalender-Benutzer und App-Passwort, falls die Kalender-URL nicht bereits einen geheimen Token enthaelt
   * Freier Service-Port, Standard ist 5000
@@ -66,7 +66,7 @@ CalDAV Extended ist ein LoxBerry-Plugin und HTTP-Service fuer Nextcloud- und ICS
 Das Plugin-ZIP herunterladen und ueber die LoxBerry-Pluginverwaltung installieren:
 
   * [[https://github.com/loxcode/loxberry-caldav-extended/releases/latest|Aktuelle Version]]
-  * [[https://github.com/loxcode/loxberry-caldav-extended/releases/download/v1.0.32/caldav_extended_service-1.0.32.zip|Direktdownload 1.0.32]]
+  * [[https://github.com/loxcode/loxberry-caldav-extended/releases/download/v1.0.34/caldav_extended_service-1.0.34.zip|Direktdownload 1.0.34]]
 
 Nach der Installation ist die Pluginseite in der LoxBerry-Pluginverwaltung unter **CalDAV Extended** erreichbar.
 

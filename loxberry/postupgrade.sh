@@ -39,10 +39,16 @@ else
 fi
 
 chmod +x "$PBIN/restart.sh" "$PBIN/config_tool.py" 2>/dev/null
+chown -R loxberry:loxberry "$PCONFIG" "$PDATA" 2>/dev/null || true
+chmod 0700 "$PCONFIG" 2>/dev/null || true
+chmod 0600 "$PCONFIG/config.yaml" 2>/dev/null || true
 
-if [ -n "$PTEMPPATH" ] && [ -d "$PTEMPPATH" ] \
-   && [ "$PTEMPPATH" != "/" ] && [ "$PTEMPPATH" != "/tmp" ]; then
-    rm -rf "$PTEMPPATH"
+if [ -n "$PTEMPPATH" ] && [ -d "$PTEMPPATH" ]; then
+    SAFE_TEMP="$(realpath -m "$PTEMPPATH" 2>/dev/null || true)"
+    case "$SAFE_TEMP" in
+        /tmp/*|/var/tmp/*) rm -rf "$SAFE_TEMP" ;;
+        *) echo "<INFO> Temp-Ordner wird aus Sicherheitsgruenden nicht geloescht: $PTEMPPATH" ;;
+    esac
 fi
 
 exit 0

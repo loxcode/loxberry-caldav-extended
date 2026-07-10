@@ -16,6 +16,7 @@ from config_tool import (
     detect_calendar_labels,
     detected_as_lists,
     load_config,
+    merge_defaults,
     remove_generated_examples,
     save_config,
 )
@@ -24,6 +25,41 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class TestLoxBerryZip(unittest.TestCase):
+    def test_build_is_reproducible(self):
+        first = build_zip().read_bytes()
+        second = build_zip().read_bytes()
+        self.assertEqual(first, second)
+
+    def test_config_values_are_clamped_to_safe_limits(self):
+        cfg = merge_defaults({"service": {
+            "port": 99999,
+            "cache_ttl_seconds": 0,
+            "dashboard_fwdays": 999999,
+            "dashboard_refresh_seconds": 1,
+            "gunicorn_workers": 999,
+            "max_ics_bytes": 1,
+        }})
+        service = cfg["service"]
+        self.assertEqual(service["port"], 65535)
+        self.assertEqual(service["cache_ttl_seconds"], 5)
+        self.assertEqual(service["dashboard_fwdays"], 366)
+        self.assertEqual(service["dashboard_refresh_seconds"], 10)
+        self.assertEqual(service["gunicorn_workers"], 2)
+        self.assertEqual(service["max_ics_bytes"], 65536)
+
+    def test_config_is_written_atomically_with_private_permissions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "config.yaml"
+            save_config(path, {"service": {"timezone": "Europe/Berlin"}})
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertFalse(list(path.parent.glob(".config.*")))
+
+    def test_invalid_timezone_is_rejected_on_save(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "config.yaml"
+            with self.assertRaises(ValueError):
+                save_config(path, {"service": {"timezone": "Mars/Olympus"}})
+
     def test_zip_contains_plugin_structure_and_app(self):
         path = build_zip()
         self.assertRegex(path.name, r"^caldav_extended_service-\d+\.\d+\.\d+\.zip$")
@@ -72,6 +108,8 @@ class TestLoxBerryZip(unittest.TestCase):
         self.assertNotIn("Raum 1", text)
         self.assertNotIn("AlleOben", text)
         self.assertIn("match_fields:", text)
+        self.assertIn("allow_unauthenticated: false", text)
+        self.assertIn("max_ics_bytes: 5242880", text)
 
     def test_webfrontend_exposes_configuration_fields(self):
         text = (ROOT / "loxberry" / "webfrontend" / "htmlauth" / "index.php").read_text(
@@ -129,6 +167,9 @@ class TestLoxBerryZip(unittest.TestCase):
             'TXT-Endpoints',
             'onclick="window.location.href=\'help.php\'"',
             'Hilfe &amp; Anleitung',
+            'name="csrf_token"',
+            'name="allow_unauthenticated"',
+            'name="max_ics_mb"',
         ):
             self.assertIn(marker, text)
 
@@ -280,6 +321,12 @@ class TestLoxBerryZip(unittest.TestCase):
         })
         self.assertIn('name="groups[new_group_4][name]"', out)
         self.assertIn("Weitere Gruppenzeile hinzugefügt", out)
+
+    def test_webfrontend_actions_are_not_blocked_by_native_validation(self):
+        page = (ROOT / "loxberry" / "webfrontend" / "htmlauth" / "index.php").read_text(
+            encoding="utf-8")
+        self.assertIn('<form method="post" action="index.php" novalidate>', page)
+        self.assertIn('name="max_ics_mb" min="0.0625" max="50" step="any"', page)
 
     def test_webfrontend_detected_room_button_is_server_rendered(self):
         detected = {

@@ -12,8 +12,10 @@ service:
   loxone_default_fwdays: 30
   gunicorn_workers: 1
   gunicorn_timeout: 120
+  max_ics_bytes: 5242880
   api_user: ""
   api_pass: ""
+  allow_unauthenticated: true
 
 calendar:
   name: "Default"

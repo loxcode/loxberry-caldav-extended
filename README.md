@@ -3,7 +3,18 @@
 LoxBerry-Plugin und HTTP-Service für Nextcloud/ICS-Kalenderdaten im
 CalDAV4Lox-kompatiblen JSON-Format.
 
-## Funktionen in Version 1.0.32
+## Funktionen in Version 1.0.34
+
+- Sicherheitslimits für Zeitraum, Kalendergröße, Timeouts und Worker.
+- ICS-Abrufe folgen Redirects nur auf demselben Host und geben keine privaten
+  URL-Tokens in API-Fehlern oder Logs aus.
+- Bereits expandierte Kalendertermine werden nach Zeitraum gecacht; bei einem
+  vorübergehenden Kalenderfehler bleibt der letzte erfolgreiche Stand aktiv.
+- Atomisches Speichern mit privaten Dateirechten und CSRF-Schutz im Webfrontend.
+- Neue Installationen sperren Dashboard und API, bis API-Zugangsdaten gesetzt
+  oder der ungeschützte LAN-Zugriff ausdrücklich freigegeben wurde.
+- Aktualisierte, geprüfte Python-Abhängigkeiten ohne bekannte CVEs.
+- Erfordert LoxBerry 3.0 oder neuer und Python 3.9 oder neuer.
 
 - Hilfe-&-Anleitung-Aktion nutzt in der Pluginseite denselben Button-Typ
   und dieselbe Button-Klasse wie die anderen Kopfaktionen.

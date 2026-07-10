@@ -115,6 +115,9 @@ if (class_exists('LBWeb')) {
   <div class="ces-help-note">
     <strong>Update-Verhalten:</strong> Die Nutzer-Konfiguration liegt im LoxBerry-Config-Verzeichnis und wird beim Plugin-Update gesichert und wiederhergestellt.
   </div>
+  <div class="ces-help-note">
+    <strong>Sicherheit und Last:</strong> Kalender werden nur über HTTP(S) geladen, Redirects bleiben auf demselben Host und private URL-Tokens erscheinen nicht in Fehlermeldungen. Abfragezeitraum, Downloadgröße und Worker sind begrenzt. Neue Installationen benötigen API-Zugangsdaten; ungeschützter Zugriff muss ausdrücklich freigegeben werden.
+  </div>
 </div>
 <?php
 if (class_exists('LBWeb')) {

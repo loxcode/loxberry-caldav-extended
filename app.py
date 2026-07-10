@@ -1,15 +1,18 @@
 import base64
+import hmac
 import logging
 import os
 import re
 import threading
 import unicodedata
-from datetime import datetime, timedelta, time, timezone
+from collections import OrderedDict
+from datetime import datetime, timedelta, time
 from typing import Dict, List, Tuple, Optional, Any
+import urllib.error
+import urllib.request
 from urllib.parse import urlsplit, urlunsplit
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-import requests
 import yaml
 from flask import Flask, jsonify, request, render_template_string, Response
 from icalendar import Calendar
@@ -20,8 +23,12 @@ import recurring_ical_events
 # -----------------------------------------------------------------------------
 
 CONFIG_PATH = os.getenv("CALDAV_CONFIG", "config.yaml")
-APP_VERSION = "1.0.32"
+APP_VERSION = "1.0.34"
 SERVICE_NAME = "caldav_extended_service"
+MAX_FWDAYS = 366
+MAX_REQUESTED_ROOMS = 128
+DEFAULT_MAX_ICS_BYTES = 5 * 1024 * 1024
+MAX_PARSED_CACHE_ENTRIES = 16
 DASHBOARD_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <rect width="512" height="512" rx="96" fill="#69c350"/>
   <rect x="96" y="142" width="320" height="254" rx="22" fill="#ffffff"/>
@@ -69,6 +76,22 @@ def int_values(value: Any, fallback: List[int]) -> List[int]:
     return values or fallback
 
 
+def bounded_int(value: Any, default: int, minimum: int, maximum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
+def bounded_float(value: Any, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, min(maximum, parsed))
+
+
 def normalize_match_fields(value: Any) -> List[str]:
     aliases = {
         "summary": "summary",
@@ -99,16 +122,41 @@ RAW_ROOMS = CONFIG.get("rooms", {})
 RAW_GROUPS = CONFIG.get("groups", {})
 
 USE_PREFIXES: bool = CONFIG.get("parsing", {}).get("use_prefixes", False)
-LOCAL_TZ = ZoneInfo(str(SERVICE_CONF.get("timezone", "Europe/Berlin")))
-CACHE_TTL_SECONDS = int(SERVICE_CONF.get("cache_ttl_seconds", 60))
-REQUEST_TIMEOUT_SECONDS = float(CAL_CONF.get("timeout_seconds", 30))
-DASHBOARD_FWDAYS = int(SERVICE_CONF.get("dashboard_fwdays", 7))
-DASHBOARD_OPTIONS = int_values(SERVICE_CONF.get("dashboard_options", [7, 14, 30]), [7, 14, 30])
-DASHBOARD_REFRESH_SECONDS = int(SERVICE_CONF.get("dashboard_refresh_seconds", 60))
-LOXONE_DEFAULT_FWDAYS = int(SERVICE_CONF.get("loxone_default_fwdays", 30))
+try:
+    LOCAL_TZ = ZoneInfo(str(SERVICE_CONF.get("timezone", "Europe/Berlin")))
+except ZoneInfoNotFoundError:
+    LOCAL_TZ = ZoneInfo("Europe/Berlin")
+CACHE_TTL_SECONDS = bounded_int(
+    SERVICE_CONF.get("cache_ttl_seconds", 60), 60, 5, 86400)
+REQUEST_TIMEOUT_SECONDS = bounded_float(
+    CAL_CONF.get("timeout_seconds", 30), 30.0, 1.0, 120.0)
+DASHBOARD_FWDAYS = bounded_int(
+    SERVICE_CONF.get("dashboard_fwdays", 7), 7, 0, MAX_FWDAYS)
+DASHBOARD_OPTIONS = [
+    bounded_int(value, 7, 0, MAX_FWDAYS)
+    for value in int_values(
+        SERVICE_CONF.get("dashboard_options", [7, 14, 30]), [7, 14, 30])
+]
+_refresh = bounded_int(
+    SERVICE_CONF.get("dashboard_refresh_seconds", 60), 60, 0, 86400)
+DASHBOARD_REFRESH_SECONDS = 0 if _refresh == 0 else max(10, _refresh)
+LOXONE_DEFAULT_FWDAYS = bounded_int(
+    SERVICE_CONF.get("loxone_default_fwdays", 30), 30, 0, MAX_FWDAYS)
+MAX_ICS_BYTES = bounded_int(
+    SERVICE_CONF.get("max_ics_bytes", DEFAULT_MAX_ICS_BYTES),
+    DEFAULT_MAX_ICS_BYTES,
+    64 * 1024,
+    50 * 1024 * 1024,
+)
 API_USER = str(SERVICE_CONF.get("api_user", "") or "")
 API_PASS = str(SERVICE_CONF.get("api_pass", "") or "")
-AUTH_REQUIRED = bool(API_USER and API_PASS)
+AUTH_CONFIGURED = bool(API_USER and API_PASS)
+ALLOW_UNAUTHENTICATED = (
+    as_bool(SERVICE_CONF["allow_unauthenticated"])
+    if "allow_unauthenticated" in SERVICE_CONF
+    else True  # Kompatibilitaet fuer bestehende Configs vor 1.0.33
+)
+AUTH_REQUIRED = AUTH_CONFIGURED
 MATCH_FIELDS = normalize_match_fields(CONFIG.get("parsing", {}).get("match_fields", ["summary"]))
 
 
@@ -152,7 +200,9 @@ def configured_calendars() -> List[Dict[str, Any]]:
                 "ics_url": str(cal.get("ics_url", "") or ""),
                 "username": str(cal.get("username", "") or ""),
                 "password": str(cal.get("password", "") or ""),
-                "timeout_seconds": float(cal.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS)),
+                "timeout_seconds": bounded_float(
+                    cal.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS),
+                    REQUEST_TIMEOUT_SECONDS, 1.0, 120.0),
             }
             if merged["enabled"] and merged["ics_url"]:
                 result.append(merged)
@@ -165,7 +215,9 @@ def configured_calendars() -> List[Dict[str, Any]]:
             "ics_url": str(CAL_CONF.get("ics_url", "") or ""),
             "username": str(CAL_CONF.get("username", "") or ""),
             "password": str(CAL_CONF.get("password", "") or ""),
-            "timeout_seconds": float(CAL_CONF.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS)),
+            "timeout_seconds": bounded_float(
+                CAL_CONF.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS),
+                REQUEST_TIMEOUT_SECONDS, 1.0, 120.0),
         }]
     return []
 
@@ -181,8 +233,39 @@ CALENDARS = configured_calendars()
 _ics_cache: Dict[str, Any] = {
     "data": None,
     "timestamp": None,
+    "generation": 0,
     "lock": threading.Lock()
 }
+_parsed_cache = {
+    "data": OrderedDict(),
+    "lock": threading.Lock(),
+}
+
+
+class CalendarFetchError(RuntimeError):
+    pass
+
+
+class SameOriginRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Erlaubt Redirects nur auf demselben Host und nie von HTTPS zu HTTP."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old = urlsplit(req.full_url)
+        new = urlsplit(newurl)
+        old_port = old.port or (443 if old.scheme == "https" else 80)
+        new_port = new.port or (443 if new.scheme == "https" else 80)
+        same_host = old.hostname == new.hostname
+        secure_transition = old.scheme == new.scheme or (
+            old.scheme == "http" and new.scheme == "https")
+        same_endpoint = same_host and (
+            (old.scheme == new.scheme and old_port == new_port)
+            or (old.scheme == "http" and new.scheme == "https"
+                and old_port == 80 and new_port == 443)
+        )
+        if not same_endpoint or not secure_transition:
+            raise urllib.error.HTTPError(
+                req.full_url, code, "unsafe calendar redirect", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def get_cached_ics_sources() -> List[Tuple[str, str]]:
@@ -196,10 +279,20 @@ def get_cached_ics_sources() -> List[Tuple[str, str]]:
             and (now - _ics_cache["timestamp"]).total_seconds() < CACHE_TTL_SECONDS):
             return _ics_cache["data"]
 
-        # Cache ist abgelaufen oder leer - neu laden
-        ics_data = fetch_ics_sources_uncached()
+        # Cache ist abgelaufen oder leer - neu laden. Bei einem temporaeren
+        # Fehler bleiben die zuletzt erfolgreich geladenen Daten nutzbar.
+        try:
+            ics_data = fetch_ics_sources_uncached()
+        except CalendarFetchError:
+            if _ics_cache["data"] is not None:
+                logger.warning("Kalenderabruf fehlgeschlagen; verwende letzten Cache-Stand")
+                return _ics_cache["data"]
+            raise
         _ics_cache["data"] = ics_data
         _ics_cache["timestamp"] = now
+        _ics_cache["generation"] += 1
+        with _parsed_cache["lock"]:
+            _parsed_cache["data"].clear()
 
         return ics_data
 
@@ -260,16 +353,55 @@ def fetch_ics_sources_uncached() -> List[Tuple[str, str]]:
         url = cal.get("ics_url")
         user = cal.get("username")
         pw = cal.get("password")
-        timeout = float(cal.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS))
+        timeout = bounded_float(
+            cal.get("timeout_seconds", REQUEST_TIMEOUT_SECONDS),
+            REQUEST_TIMEOUT_SECONDS, 1.0, 120.0)
         name = str(cal.get("name") or "Kalender")
 
         logger.info("Lade ICS '%s' von %s (Cache-Refresh)", name, safe_url_for_log(url))
-        if user and pw:
-            resp = requests.get(url, auth=(user, pw), timeout=timeout)
-        else:
-            resp = requests.get(url, timeout=timeout)
-        resp.raise_for_status()
-        results.append((name, resp.text))
+        try:
+            parts = urlsplit(str(url or ""))
+            if (parts.scheme.lower() not in ("http", "https") or not parts.hostname
+                    or parts.username is not None or parts.password is not None):
+                raise CalendarFetchError(f"Kalender '{name}' hat keine gueltige HTTP(S)-URL")
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": f"loxcode-caldav-ext/{APP_VERSION}"},
+            )
+            if user and pw:
+                token = base64.b64encode(
+                    f"{user}:{pw}".encode("utf-8")).decode("ascii")
+                req.add_header("Authorization", f"Basic {token}")
+            opener = urllib.request.build_opener(SameOriginRedirectHandler())
+            with opener.open(req, timeout=timeout) as resp:
+                declared_size = int(resp.headers.get("Content-Length", "0") or 0)
+                if declared_size > MAX_ICS_BYTES:
+                    raise CalendarFetchError(f"Kalender '{name}' ist groesser als erlaubt")
+                chunks = []
+                total = 0
+                while True:
+                    chunk = resp.read(64 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_ICS_BYTES:
+                        raise CalendarFetchError(f"Kalender '{name}' ist groesser als erlaubt")
+                    chunks.append(chunk)
+                encoding = resp.headers.get_content_charset() or "utf-8"
+                text = b"".join(chunks).decode(encoding, errors="replace")
+        except CalendarFetchError:
+            raise
+        except (OSError, urllib.error.URLError, ValueError) as exc:
+            status = getattr(exc, "code", None)
+            logger.warning(
+                "ICS '%s' von %s nicht abrufbar (%s%s)",
+                name,
+                safe_url_for_log(url),
+                type(exc).__name__,
+                f", HTTP {status}" if status else "",
+            )
+            raise CalendarFetchError(f"Kalender '{name}' ist nicht erreichbar") from None
+        results.append((name, text))
     return results
 
 
@@ -277,7 +409,12 @@ def safe_url_for_log(url: str) -> str:
     """Loggt keine Query-Parameter, weil ICS-Links oft Tokens enthalten."""
     try:
         parts = urlsplit(url)
-        return urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
+        host = parts.hostname or ""
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        if parts.port:
+            host += f":{parts.port}"
+        return urlunsplit((parts.scheme, host, parts.path, "", ""))
     except Exception:
         return "<invalid-url>"
 
@@ -297,9 +434,18 @@ def parse_events_for_range(start_date, end_date) -> List[Dict]:
     day_start = datetime.combine(start_date, time(0, 0, 0, tzinfo=LOCAL_TZ))
     day_end = datetime.combine(end_date, time(23, 59, 59, tzinfo=LOCAL_TZ))
 
+    sources = fetch_ics_sources()
+    generation = _ics_cache["generation"]
+    cache_key = (start_date.isoformat(), end_date.isoformat(), generation)
+    with _parsed_cache["lock"]:
+        cached = _parsed_cache["data"].get(cache_key)
+        if cached is not None:
+            _parsed_cache["data"].move_to_end(cache_key)
+            return cached
+
     events: List[Dict] = []
 
-    for source_name, ics_text in fetch_ics_sources():
+    for source_name, ics_text in sources:
         cal = Calendar.from_ical(ics_text)
 
         # recurring_ical_events expandiert wiederkehrende Events
@@ -346,6 +492,11 @@ def parse_events_for_range(start_date, end_date) -> List[Dict]:
             events.extend(split_events)
 
     logger.info("Gefundene Events im Zeitraum: %d", len(events))
+    with _parsed_cache["lock"]:
+        _parsed_cache["data"][cache_key] = events
+        _parsed_cache["data"].move_to_end(cache_key)
+        while len(_parsed_cache["data"]) > MAX_PARSED_CACHE_ENTRIES:
+            _parsed_cache["data"].popitem(last=False)
     return events
 
 
@@ -413,7 +564,6 @@ def match_text_to_targets(text: str) -> List[str]:
                 normalized = normalize_room_id(room_id)
                 if normalized:
                     targets.add(normalized)
-            return list(targets)
 
     for room_id, display_name in ROOMS.items():
         names = [room_id, display_name] + ROOM_ALIASES.get(room_id, [])
@@ -540,8 +690,8 @@ app.json.compact = False
 
 
 def request_is_authorized() -> bool:
-    if not AUTH_REQUIRED:
-        return True
+    if not AUTH_CONFIGURED:
+        return ALLOW_UNAUTHENTICATED
     header = request.headers.get("Authorization", "")
     if not header.lower().startswith("basic "):
         return False
@@ -550,7 +700,11 @@ def request_is_authorized() -> bool:
     except Exception:
         return False
     user, sep, password = decoded.partition(":")
-    return bool(sep and user == API_USER and password == API_PASS)
+    return bool(
+        sep
+        and hmac.compare_digest(user.encode("utf-8"), API_USER.encode("utf-8"))
+        and hmac.compare_digest(password.encode("utf-8"), API_PASS.encode("utf-8"))
+    )
 
 
 @app.before_request
@@ -558,6 +712,8 @@ def enforce_api_auth():
     # Health bleibt offen, damit LoxBerry und Monitoring den Dienst pruefen koennen.
     if request.path in ("/health", "/favicon.svg", "/favicon.ico"):
         return None
+    if not AUTH_CONFIGURED and not ALLOW_UNAUTHENTICATED:
+        return Response("api credentials not configured\n", 503)
     if request_is_authorized():
         return None
     return Response("auth required\n", 401, {"WWW-Authenticate": 'Basic realm="CalDAV Extended"'})
@@ -1348,7 +1504,9 @@ DASHBOARD_HTML = """
             if (e.key === 'Escape') closeModal();
         });
 
+        {% if refresh_ms > 0 %}
         setTimeout(() => location.reload(), {{ refresh_ms }});
+        {% endif %}
     </script>
 </body>
 </html>
@@ -1367,6 +1525,7 @@ def health():
         "cache_ttl_seconds": CACHE_TTL_SECONDS,
         "timezone": str(LOCAL_TZ),
         "auth_required": AUTH_REQUIRED,
+        "allow_unauthenticated": ALLOW_UNAUTHENTICATED,
         "routes": ["/", "/health", "/caldav4lox_clone", "/txt/<room_id>/<field>"],
     })
 
@@ -1382,10 +1541,7 @@ def dashboard():
     """Dashboard-Seite mit Übersicht aller Heizzeiten."""
     fwdays = DASHBOARD_FWDAYS
     fwdays_param = request.args.get("fwdays", str(DASHBOARD_FWDAYS))
-    try:
-        fwdays = int(fwdays_param)
-    except ValueError:
-        pass
+    fwdays = parse_fwdays_value(fwdays_param, DASHBOARD_FWDAYS)
 
     now_dt = datetime.now(LOCAL_TZ)
     start_date = now_dt.date()
@@ -1399,7 +1555,7 @@ def dashboard():
     try:
         events = parse_events_for_range(start_date, end_date)
     except Exception as exc:
-        logger.exception("Dashboard: Fehler beim Laden der Events: %s", exc)
+        logger.error("Dashboard: Fehler beim Laden der Events (%s)", type(exc).__name__)
         events = []
 
     # Events pro Raum sammeln
@@ -1501,7 +1657,11 @@ def normalize_requested_rooms(events_param: str) -> List[str]:
         return list(ROOMS.keys())
     requested_rooms = []
     for room in requested_rooms_raw:
-        requested_rooms.append(normalize_room_id(room) or room)
+        normalized = normalize_room_id(room) or room[:64]
+        if normalized not in requested_rooms:
+            requested_rooms.append(normalized)
+        if len(requested_rooms) >= MAX_REQUESTED_ROOMS:
+            break
     return requested_rooms
 
 
@@ -1522,7 +1682,7 @@ def build_loxone_payload(fwdays: int, requested_rooms: List[str]) -> Dict:
 
     for ev in events:
         targets = extract_targets(ev)
-        logger.info("Event '%s' -> Räume: %s", ev["summary"], targets)
+        logger.debug("Event '%s' -> Räume: %s", ev["summary"], targets)
         for room_id in targets:
             if room_id in room_intervals:
                 room_intervals[room_id].append((ev["start"], ev["end"]))
@@ -1589,9 +1749,9 @@ def build_loxone_payload(fwdays: int, requested_rooms: List[str]) -> Dict:
 
         # Summary: Originaltitel wenn Gruppe oder Multi-Raum, sonst Raum-ID
         original_summary = chosen_meta.get("summary", "")
-        original_lower = original_summary.lower()
         # Gruppe?
-        is_group = original_lower in [g.lower() for g in GROUPS.keys()]
+        original_key = comparable_key(original_summary)
+        is_group = original_key in [comparable_key(g) for g in GROUPS.keys()]
         # Multi-Raum? (enthält mehrere Raum-IDs)
         room_count = len(extract_targets(chosen_meta))
         is_multi_room = room_count > 1
@@ -1619,12 +1779,16 @@ def build_loxone_payload(fwdays: int, requested_rooms: List[str]) -> Dict:
     return result
 
 
-def parse_fwdays(default: int) -> int:
-    fwdays_raw = request.args.get("fwdays", str(default))
+def parse_fwdays_value(value: Any, default: int) -> int:
     try:
-        return int(fwdays_raw)
-    except ValueError:
+        parsed = int(value)
+    except (TypeError, ValueError):
         return default
+    return max(0, min(MAX_FWDAYS, parsed))
+
+
+def parse_fwdays(default: int) -> int:
+    return parse_fwdays_value(request.args.get("fwdays", str(default)), default)
 
 
 @app.route("/caldav4lox_clone", methods=["GET"])
@@ -1641,13 +1805,16 @@ def caldav4lox_clone():
     fwdays = parse_fwdays(LOXONE_DEFAULT_FWDAYS)
     requested_rooms = normalize_requested_rooms(request.args.get("events", ""))
 
-    logger.info("Request /caldav4lox_clone: fwdays=%s, events=%s", fwdays, requested_rooms)
+    logger.debug("Request /caldav4lox_clone: fwdays=%s, events=%s", fwdays, requested_rooms)
 
     try:
         result = build_loxone_payload(fwdays, requested_rooms)
+    except CalendarFetchError as exc:
+        logger.warning("Kalenderdaten nicht verfuegbar: %s", exc)
+        return jsonify({"error": "calendar unavailable"}), 502
     except Exception as exc:
-        logger.exception("Fehler beim Laden/Parsen der ICS-Daten: %s", exc)
-        return jsonify({"error": "ICS parsing failed", "details": str(exc)}), 500
+        logger.error("Fehler beim Laden/Parsen der ICS-Daten (%s)", type(exc).__name__)
+        return jsonify({"error": "calendar processing failed"}), 500
 
     return jsonify(result)
 
@@ -1681,7 +1848,7 @@ def txt_value(room_id, field):
     try:
         result = build_loxone_payload(fwdays, [normalized])
     except Exception as exc:
-        logger.exception("TXT-Endpoint fehlgeschlagen: %s", exc)
+        logger.error("TXT-Endpoint fehlgeschlagen (%s)", type(exc).__name__)
         return Response("ERR\n", 500, mimetype="text/plain")
     return Response(field_to_text(result.get(normalized, {}), field) + "\n",
                     mimetype="text/plain")

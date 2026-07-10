@@ -4,5 +4,6 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 dist/*.zip
+dist/*.sha256
 dist/.DS_Store
 *.log

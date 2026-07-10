@@ -3,13 +3,22 @@
 @include_once "loxberry_system.php";
 @include_once "loxberry_web.php";
 
+if (PHP_SAPI !== 'cli' && session_status() !== PHP_SESSION_ACTIVE) {
+    session_start();
+}
+if (!isset($_SESSION['caldav_extended_csrf'])) {
+    $_SESSION['caldav_extended_csrf'] = bin2hex(random_bytes(32));
+}
+$csrf_token = $_SESSION['caldav_extended_csrf'];
+
 if (!headers_sent()) {
     header('Content-Type: text/html; charset=utf-8');
 }
 
 // Fatale Fehler auf der Konfigseite anzeigen statt die Seite still
 // mitten im Markup abzuschneiden.
-@ini_set('display_errors', '1');
+@ini_set('display_errors', '0');
+@ini_set('log_errors', '1');
 error_reporting(E_ERROR | E_PARSE | E_CORE_ERROR | E_COMPILE_ERROR | E_RECOVERABLE_ERROR);
 
 $plugindir = basename(__DIR__);
@@ -67,6 +76,12 @@ function split_values($text) {
 
 function yes($value) {
     return in_array(strtolower((string)$value), array('1', 'true', 'yes', 'on', 'ja'), true);
+}
+
+function bounded_int($value, $default, $minimum, $maximum) {
+    $parsed = filter_var($value, FILTER_VALIDATE_INT);
+    if ($parsed === false) { return $default; }
+    return max($minimum, min($maximum, $parsed));
 }
 
 function comparable_key($value) {
@@ -265,21 +280,25 @@ function posted_use_prefixes($post) {
 }
 
 function posted_payload($post) {
+    $refresh = bounded_int(isset($post['dashboard_refresh_seconds']) ? $post['dashboard_refresh_seconds'] : 60, 60, 0, 86400);
+    if ($refresh > 0 && $refresh < 10) { $refresh = 10; }
     return array(
         'service' => array(
             'host' => '0.0.0.0',
-            'port' => intval(isset($post['port']) ? $post['port'] : 5000),
-            'cache_ttl_seconds' => intval(isset($post['cache_ttl_seconds']) ? $post['cache_ttl_seconds'] : 60),
+            'port' => bounded_int(isset($post['port']) ? $post['port'] : 5000, 5000, 1, 65535),
+            'cache_ttl_seconds' => bounded_int(isset($post['cache_ttl_seconds']) ? $post['cache_ttl_seconds'] : 60, 60, 5, 86400),
             'timezone' => trim(isset($post['timezone']) ? $post['timezone'] : 'Europe/Berlin'),
-            'dashboard_fwdays' => intval(isset($post['dashboard_fwdays']) ? $post['dashboard_fwdays'] : 7),
+            'dashboard_fwdays' => bounded_int(isset($post['dashboard_fwdays']) ? $post['dashboard_fwdays'] : 7, 7, 0, 366),
             'dashboard_options' => split_values(isset($post['dashboard_options']) ? $post['dashboard_options'] : '7,14,30'),
-            'dashboard_refresh_seconds' => intval(isset($post['dashboard_refresh_seconds']) ? $post['dashboard_refresh_seconds'] : 60),
-            'loxone_default_fwdays' => intval(isset($post['loxone_default_fwdays']) ? $post['loxone_default_fwdays'] : 30),
-            'gunicorn_workers' => intval(isset($post['gunicorn_workers']) ? $post['gunicorn_workers'] : 1),
-            'gunicorn_timeout' => intval(isset($post['gunicorn_timeout']) ? $post['gunicorn_timeout'] : 120),
+            'dashboard_refresh_seconds' => $refresh,
+            'loxone_default_fwdays' => bounded_int(isset($post['loxone_default_fwdays']) ? $post['loxone_default_fwdays'] : 30, 30, 0, 366),
+            'gunicorn_workers' => bounded_int(isset($post['gunicorn_workers']) ? $post['gunicorn_workers'] : 1, 1, 1, 2),
+            'gunicorn_timeout' => bounded_int(isset($post['gunicorn_timeout']) ? $post['gunicorn_timeout'] : 120, 120, 10, 300),
+            'max_ics_bytes' => bounded_int(isset($post['max_ics_mb']) ? round(floatval($post['max_ics_mb']) * 1024 * 1024) : 5242880, 5242880, 65536, 52428800),
             'api_user' => trim(isset($post['api_user']) ? $post['api_user'] : ''),
             'api_pass' => !empty($post['clear_api_pass']) ? '' : (isset($post['api_pass']) ? trim($post['api_pass']) : ''),
             'keep_api_pass' => empty($post['clear_api_pass']) && (!isset($post['api_pass']) || trim($post['api_pass']) === ''),
+            'allow_unauthenticated' => yes(isset($post['allow_unauthenticated']) ? $post['allow_unauthenticated'] : ''),
         ),
         'calendars' => parse_calendar_rows(isset($post['calendars']) ? $post['calendars'] : array()),
         'rooms' => parse_room_rows(isset($post['rooms']) ? $post['rooms'] : array()),
@@ -318,7 +337,8 @@ function fallback_config() {
             'dashboard_fwdays' => 7, 'dashboard_options' => array(7, 14, 30),
             'dashboard_refresh_seconds' => 60, 'loxone_default_fwdays' => 30,
             'gunicorn_workers' => 1, 'gunicorn_timeout' => 120,
-            'api_user' => '', 'api_pass_set' => false),
+            'max_ics_bytes' => 5242880,
+            'api_user' => '', 'api_pass_set' => false, 'allow_unauthenticated' => false),
         'calendars' => array(array('name' => 'Default', 'enabled' => true, 'ics_url' => '',
             'username' => '', 'password_set' => false, 'timeout_seconds' => 30)),
         'rooms' => array(),
@@ -464,6 +484,15 @@ function use_prefixes_text($cfg) {
 
 $action = isset($_POST['action']) ? $_POST['action'] : '';
 $method = isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : 'GET';
+$csrf_valid = true;
+if ($method === 'POST' && PHP_SAPI !== 'cli') {
+    $posted_csrf = isset($_POST['csrf_token']) ? (string)$_POST['csrf_token'] : '';
+    $csrf_valid = hash_equals($csrf_token, $posted_csrf);
+    if (!$csrf_valid) {
+        http_response_code(403);
+        exit('Ungültige Anfrage. Bitte die Pluginseite neu laden.');
+    }
+}
 $render_cfg = null;
 $manual_room_count = max(3, intval(isset($_POST['room_blank_count']) ? $_POST['room_blank_count'] : 3));
 $manual_group_count = max(3, intval(isset($_POST['group_blank_count']) ? $_POST['group_blank_count'] : 3));
@@ -673,6 +702,7 @@ if (class_exists('LBWeb')) {
 .ces-formgrid{display:grid;grid-template-columns:170px minmax(0,1fr);gap:8px 10px;align-items:center;}
 .ces-formgrid label{font-weight:bold;color:#39424e;}
 .ces-formgrid input[type=text],.ces-formgrid input[type=password],.ces-formgrid input[type=number],.ces-formgrid input[type=url]{width:100%!important;box-sizing:border-box!important;font-size:14px!important;line-height:1.25!important;height:30px!important;min-height:30px!important;padding:4px 7px!important;letter-spacing:0!important;text-transform:none!important;border:1px solid #9aa6b2!important;border-radius:3px!important;background:#fff!important;color:#111!important;}
+.ces-formgrid select{display:block!important;visibility:visible!important;opacity:1!important;position:static!important;width:100%!important;box-sizing:border-box!important;height:32px!important;min-height:32px!important;padding:4px 7px!important;border:1px solid #9aa6b2!important;border-radius:3px!important;background:#fff!important;color:#111!important;font-size:14px!important;}
 .ces-actions{display:flex!important;gap:8px;flex-wrap:wrap;margin:14px 0 0;}
 .ces-actions.top{margin:0;}
 .ces-btn{width:auto!important;max-width:none!important;display:inline-block!important;padding:8px 14px!important;font-size:14px!important;line-height:1.2!important;cursor:pointer;border:1px solid #9aa6b2!important;background:#fff!important;border-radius:4px!important;color:#111!important;text-align:center!important;text-decoration:none!important;}
@@ -735,8 +765,13 @@ if (class_exists('LBWeb')) {
   <?php if ($msg !== '') { ?>
     <div class="ces-notice<?php echo $msg_ok ? '' : ' bad'; ?>"><?php echo h($msg); ?></div>
   <?php } ?>
+  <?php if ((empty($service['api_user']) || empty($service['api_pass_set']))
+          && empty($service['allow_unauthenticated'])) { ?>
+    <div class="ces-notice bad">Dashboard und API sind gesperrt, bis unter Sicherheit API-Zugangsdaten gesetzt oder der ungeschützte LAN-Zugriff ausdrücklich erlaubt wurde.</div>
+  <?php } ?>
 
-  <form method="post" action="index.php">
+  <form method="post" action="index.php" novalidate>
+    <input type="hidden" name="csrf_token" value="<?php echo h($csrf_token); ?>">
     <input type="hidden" name="room_blank_count" value="<?php echo intval($manual_room_count); ?>">
     <input type="hidden" name="group_blank_count" value="<?php echo intval($manual_group_count); ?>">
     <input type="hidden" name="detected_json" value="<?php echo h(json_encode($detected, JSON_UNESCAPED_UNICODE)); ?>">
@@ -778,7 +813,7 @@ if (class_exists('LBWeb')) {
               </div>
               <div class="ces-field timeout">
                 <label>Timeout</label>
-                <div class="ces-timeout-control"><input class="ces-mini" type="number" min="1" name="calendars[<?php echo $i; ?>][timeout_seconds]" value="<?php echo h(isset($cal['timeout_seconds']) ? $cal['timeout_seconds'] : 30); ?>"><span>Sek.</span></div>
+                <div class="ces-timeout-control"><input class="ces-mini" type="number" min="1" max="120" name="calendars[<?php echo $i; ?>][timeout_seconds]" value="<?php echo h(isset($cal['timeout_seconds']) ? $cal['timeout_seconds'] : 30); ?>"><span>Sek.</span></div>
               </div>
               <div class="ces-field wide calendar-url">
                 <label>ICS-Adresse</label>
@@ -937,10 +972,10 @@ if (class_exists('LBWeb')) {
             <input type="text" name="timezone" value="<?php echo h(isset($service['timezone']) ? $service['timezone'] : 'Europe/Berlin'); ?>">
 
             <label>Loxone fwdays</label>
-            <input type="number" name="loxone_default_fwdays" min="0" value="<?php echo h(isset($service['loxone_default_fwdays']) ? $service['loxone_default_fwdays'] : 30); ?>">
+              <input type="number" name="loxone_default_fwdays" min="0" max="366" value="<?php echo h(isset($service['loxone_default_fwdays']) ? $service['loxone_default_fwdays'] : 30); ?>">
 
             <label>Cache</label>
-            <div><input class="ces-mini" type="number" name="cache_ttl_seconds" min="0" value="<?php echo h(isset($service['cache_ttl_seconds']) ? $service['cache_ttl_seconds'] : 60); ?>"> Sekunden</div>
+            <div><input class="ces-mini" type="number" name="cache_ttl_seconds" min="5" max="86400" value="<?php echo h(isset($service['cache_ttl_seconds']) ? $service['cache_ttl_seconds'] : 60); ?>"> Sekunden</div>
           </div>
         </div>
 
@@ -975,13 +1010,13 @@ if (class_exists('LBWeb')) {
           <h3>Dashboard</h3>
           <div class="ces-body ces-formgrid">
             <label>Default-Tage</label>
-            <input type="number" name="dashboard_fwdays" min="0" value="<?php echo h(isset($service['dashboard_fwdays']) ? $service['dashboard_fwdays'] : 7); ?>">
+            <input type="number" name="dashboard_fwdays" min="0" max="366" value="<?php echo h(isset($service['dashboard_fwdays']) ? $service['dashboard_fwdays'] : 7); ?>">
 
             <label>Optionen</label>
             <input type="text" name="dashboard_options" value="<?php echo h(implode(',', isset($service['dashboard_options']) && is_array($service['dashboard_options']) ? $service['dashboard_options'] : array(7, 14, 30))); ?>" placeholder="7,14,30">
 
             <label>Refresh</label>
-            <div><input class="ces-mini" type="number" name="dashboard_refresh_seconds" min="0" value="<?php echo h(isset($service['dashboard_refresh_seconds']) ? $service['dashboard_refresh_seconds'] : 60); ?>"> Sekunden</div>
+            <div><input class="ces-mini" type="number" name="dashboard_refresh_seconds" min="0" max="86400" value="<?php echo h(isset($service['dashboard_refresh_seconds']) ? $service['dashboard_refresh_seconds'] : 60); ?>"> Sekunden<div class="ces-side-note">0 deaktiviert Auto-Refresh, sonst mindestens 10 Sekunden.</div></div>
           </div>
         </div>
 
@@ -998,6 +1033,12 @@ if (class_exists('LBWeb')) {
                 <label class="ces-side-note" style="display:block;"><input type="checkbox" name="clear_api_pass" value="1"> gespeichertes Passwort löschen</label>
               <?php } ?>
             </div>
+
+            <label>Ohne Anmeldung erlauben</label>
+            <select name="allow_unauthenticated">
+              <option value="0"<?php echo empty($service['allow_unauthenticated']) ? ' selected' : ''; ?>>Nein - Zugangsdaten erforderlich</option>
+              <option value="1"<?php echo !empty($service['allow_unauthenticated']) ? ' selected' : ''; ?>>Ja - nur in vertrauenswürdigem LAN</option>
+            </select>
           </div>
         </div>
 
@@ -1005,10 +1046,13 @@ if (class_exists('LBWeb')) {
           <summary style="padding:10px 12px;background:#f4f6f8;border-bottom:1px solid #d5dce3;font-weight:bold;cursor:pointer;">Erweitert</summary>
           <div class="ces-body ces-formgrid">
             <label>Gunicorn Worker</label>
-            <input type="number" name="gunicorn_workers" min="1" value="<?php echo h(isset($service['gunicorn_workers']) ? $service['gunicorn_workers'] : 1); ?>">
+            <input type="number" name="gunicorn_workers" min="1" max="2" value="<?php echo h(isset($service['gunicorn_workers']) ? $service['gunicorn_workers'] : 1); ?>">
 
             <label>Gunicorn Timeout</label>
-            <div><input class="ces-mini" type="number" name="gunicorn_timeout" min="1" value="<?php echo h(isset($service['gunicorn_timeout']) ? $service['gunicorn_timeout'] : 120); ?>"> Sekunden</div>
+            <div><input class="ces-mini" type="number" name="gunicorn_timeout" min="10" max="300" value="<?php echo h(isset($service['gunicorn_timeout']) ? $service['gunicorn_timeout'] : 120); ?>"> Sekunden</div>
+
+            <label>Max. ICS-Größe</label>
+            <div><input class="ces-mini" type="number" name="max_ics_mb" min="0.0625" max="50" step="any" value="<?php echo h(round((isset($service['max_ics_bytes']) ? $service['max_ics_bytes'] : 5242880) / 1048576, 2)); ?>"> MiB</div>
           </div>
         </details>
 
@@ -1062,7 +1106,7 @@ function addCalendarRow() {
       '<div class="ces-field calendar-name"><label>Kalendername</label>' +
       '<input type="text" name="calendars[' + i + '][name]" value="Kalender" placeholder="Familienkalender"></div>' +
       '<div class="ces-field timeout"><label>Timeout</label>' +
-      '<div class="ces-timeout-control"><input class="ces-mini" type="number" min="1" name="calendars[' + i + '][timeout_seconds]" value="30"><span>Sek.</span></div></div>' +
+      '<div class="ces-timeout-control"><input class="ces-mini" type="number" min="1" max="120" name="calendars[' + i + '][timeout_seconds]" value="30"><span>Sek.</span></div></div>' +
       '<div class="ces-field wide calendar-url"><label>ICS-Adresse</label>' +
       '<input type="url" name="calendars[' + i + '][ics_url]" placeholder="https://cloud.example.tld/remote.php/dav/public-calendars/...?..."></div>' +
       '<div class="ces-field calendar-user"><label>Benutzername</label>' +
