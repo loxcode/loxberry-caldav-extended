@@ -31,12 +31,12 @@ chmod 0700 "$PCONFIG" 2>/dev/null || true
 chmod 0600 "$PCONFIG/config.yaml" 2>/dev/null || true
 
 if [ "${CALDAV_SKIP_PIP_INSTALL:-0}" = "1" ]; then
-    echo "<INFO> Python-Dependency-Installation uebersprungen."
+    echo "<INFO> Python-Dependency-Installation übersprungen."
     exit 0
 fi
 
 python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' || {
-    echo "<ERROR> CalDAV Extended benoetigt Python 3.9 oder neuer." >&2
+    echo "<ERROR> CalDAV Extended benötigt Python 3.9 oder neuer." >&2
     exit 1
 }
 
@@ -48,7 +48,7 @@ REQ_HASH="$(sha256sum "$PBIN/requirements.txt" | awk '{print $1}')"
 STAMP="$VENV/.requirements.sha256"
 if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$REQ_HASH" ] \
    && "$VENV/bin/python" -c 'import flask, icalendar, yaml, recurring_ical_events, gunicorn' 2>/dev/null; then
-    echo "<OK> Python-Abhaengigkeiten sind bereits aktuell."
+    echo "<OK> Python-Abhängigkeiten sind bereits aktuell."
     chown -R loxberry:loxberry "$PDATA" 2>/dev/null || true
     exit 0
 fi

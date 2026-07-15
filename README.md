@@ -28,7 +28,7 @@ CalDAV4Lox-kompatiblen JSON-Format.
 - Plugin-Hilfeseite mit Zweck, Einrichtung, Matching, Loxone-Anbindung,
   Dashboard/Text-Endpunkten und Fehlersuche.
 
-- Laufzeit-App normalisiert alte String-Konfigurationen fuer
+- Laufzeit-App normalisiert alte String-Konfigurationen für
   `match_fields` und `dashboard_options`, damit bestehende Installationen
   beim Dienststart und Matching nicht abbrechen.
 

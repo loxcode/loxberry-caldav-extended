@@ -317,7 +317,7 @@ def save_config(path, payload):
         url = str(cal.get("ics_url") or "")
         if url and not valid_http_url(url):
             raise ValueError(
-                f"Kalender '{cal.get('name', 'Kalender')}' braucht eine gueltige HTTP(S)-URL")
+                f"Kalender '{cal.get('name', 'Kalender')}' braucht eine gültige HTTP(S)-URL")
     p = pathlib.Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".config.", dir=str(p.parent))
@@ -389,7 +389,7 @@ def test_calendar(path):
         if not valid_http_url(cal["ics_url"]):
             return {"ok": False, "calendars": results, "events": 0, "bytes": 0,
                     "detected": detected_as_lists(detected),
-                    "error": f"Kalender '{cal.get('name', 'Kalender')}' hat keine gueltige HTTP(S)-URL"}
+                    "error": f"Kalender '{cal.get('name', 'Kalender')}' hat keine gültige HTTP(S)-URL"}
         req = urllib.request.Request(
             cal["ics_url"], headers={"User-Agent": "loxcode-caldav-ext/1.0.35"})
         user = cal.get("username") or ""
@@ -408,7 +408,7 @@ def test_calendar(path):
         if len(data) > cfg["service"]["max_ics_bytes"]:
             return {"ok": False, "calendars": results, "events": 0, "bytes": 0,
                     "detected": detected_as_lists(detected),
-                    "error": f"Kalender '{cal.get('name', 'Kalender')}' ist groesser als erlaubt"}
+                    "error": f"Kalender '{cal.get('name', 'Kalender')}' ist größer als erlaubt"}
         text = data.decode("utf-8", errors="replace")
         merge_detected(detected, detect_calendar_labels(text))
         results.append({

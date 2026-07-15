@@ -35,7 +35,7 @@ stop_service_pid() {
             done
             kill -KILL "$candidate" 2>/dev/null || true
             ;;
-        *) echo "PID $candidate gehoert nicht zu CalDAV Extended; Prozess bleibt unangetastet." >&2 ;;
+        *) echo "PID $candidate gehört nicht zu CalDAV Extended; Prozess bleibt unangetastet." >&2 ;;
     esac
 }
 
@@ -53,7 +53,7 @@ done
 
 if [ ! -x "$GUNICORN" ]; then
     echo "Python-Umgebung fehlt: $VENV" >&2
-    echo "Bitte Plugin-Installation pruefen oder postinstall.sh erneut ausfuehren." >&2
+    echo "Bitte Plugin-Installation prüfen oder postinstall.sh erneut ausführen." >&2
     exit 1
 fi
 
@@ -109,7 +109,7 @@ sys.exit(1)
 PY
 then
     echo "Service konnte auf Port $PORT nicht korrekt gestartet werden." >&2
-    echo "Pruefe, ob der Port bereits durch Docker oder einen anderen Dienst belegt ist." >&2
+    echo "Prüfe, ob der Port bereits durch Docker oder einen anderen Dienst belegt ist." >&2
     tail -n 40 "$LOG" >&2 2>/dev/null || true
     exit 1
 fi

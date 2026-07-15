@@ -616,7 +616,7 @@ if (is_array($render_cfg)) { $cfg = $render_cfg; }
 
 $fallback = fallback_config();
 $service = isset($cfg['service']) ? $cfg['service'] : $fallback['service'];
-// Vorberechnen statt im Markup aufrufen: ein Fehler hier hat frueher die
+// Vorberechnen statt im Markup aufrufen: ein Fehler hier hat früher die
 // Seite mitten im Matching-Abschnitt abgebrochen (halbes <input>-Tag).
 $match_fields_value = 'Titel, Ort';
 $use_prefixes_value = 'nein';

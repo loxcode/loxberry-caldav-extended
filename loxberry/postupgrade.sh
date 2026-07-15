@@ -47,7 +47,7 @@ if [ -n "$PTEMPPATH" ] && [ -d "$PTEMPPATH" ]; then
     SAFE_TEMP="$(realpath -m "$PTEMPPATH" 2>/dev/null || true)"
     case "$SAFE_TEMP" in
         /tmp/*|/var/tmp/*) rm -rf "$SAFE_TEMP" ;;
-        *) echo "<INFO> Temp-Ordner wird aus Sicherheitsgruenden nicht geloescht: $PTEMPPATH" ;;
+        *) echo "<INFO> Temp-Ordner wird aus Sicherheitsgründen nicht gelöscht: $PTEMPPATH" ;;
     esac
 fi
 

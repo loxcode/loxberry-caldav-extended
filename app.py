@@ -154,7 +154,7 @@ AUTH_CONFIGURED = bool(API_USER and API_PASS)
 ALLOW_UNAUTHENTICATED = (
     as_bool(SERVICE_CONF["allow_unauthenticated"])
     if "allow_unauthenticated" in SERVICE_CONF
-    else True  # Kompatibilitaet fuer bestehende Configs vor 1.0.33
+    else True  # Kompatibilität für bestehende Configs vor 1.0.33
 )
 AUTH_REQUIRED = AUTH_CONFIGURED
 MATCH_FIELDS = normalize_match_fields(CONFIG.get("parsing", {}).get("match_fields", ["summary"]))
@@ -363,7 +363,7 @@ def fetch_ics_sources_uncached() -> List[Tuple[str, str]]:
             parts = urlsplit(str(url or ""))
             if (parts.scheme.lower() not in ("http", "https") or not parts.hostname
                     or parts.username is not None or parts.password is not None):
-                raise CalendarFetchError(f"Kalender '{name}' hat keine gueltige HTTP(S)-URL")
+                raise CalendarFetchError(f"Kalender '{name}' hat keine gültige HTTP(S)-URL")
             req = urllib.request.Request(
                 url,
                 headers={"User-Agent": f"loxcode-caldav-ext/{APP_VERSION}"},
@@ -376,7 +376,7 @@ def fetch_ics_sources_uncached() -> List[Tuple[str, str]]:
             with opener.open(req, timeout=timeout) as resp:
                 declared_size = int(resp.headers.get("Content-Length", "0") or 0)
                 if declared_size > MAX_ICS_BYTES:
-                    raise CalendarFetchError(f"Kalender '{name}' ist groesser als erlaubt")
+                    raise CalendarFetchError(f"Kalender '{name}' ist größer als erlaubt")
                 chunks = []
                 total = 0
                 while True:
@@ -385,7 +385,7 @@ def fetch_ics_sources_uncached() -> List[Tuple[str, str]]:
                         break
                     total += len(chunk)
                     if total > MAX_ICS_BYTES:
-                        raise CalendarFetchError(f"Kalender '{name}' ist groesser als erlaubt")
+                        raise CalendarFetchError(f"Kalender '{name}' ist größer als erlaubt")
                     chunks.append(chunk)
                 encoding = resp.headers.get_content_charset() or "utf-8"
                 text = b"".join(chunks).decode(encoding, errors="replace")
@@ -557,7 +557,7 @@ def match_text_to_targets(text: str) -> List[str]:
             return True
         return False
 
-    # Gruppen zuerst, laengere Namen zuerst ("AlleOben" vor "Alle").
+    # Gruppen zuerst, längere Namen zuerst ("AlleOben" vor "Alle").
     for group_name in sorted(GROUPS.keys(), key=len, reverse=True):
         if matches_name(group_name):
             for room_id in GROUPS[group_name]:
@@ -709,7 +709,7 @@ def request_is_authorized() -> bool:
 
 @app.before_request
 def enforce_api_auth():
-    # Health bleibt offen, damit LoxBerry und Monitoring den Dienst pruefen koennen.
+    # Health bleibt offen, damit LoxBerry und Monitoring den Dienst prüfen können.
     if request.path in ("/health", "/favicon.svg", "/favicon.ico"):
         return None
     if not AUTH_CONFIGURED and not ALLOW_UNAUTHENTICATED:
@@ -1810,7 +1810,7 @@ def caldav4lox_clone():
     try:
         result = build_loxone_payload(fwdays, requested_rooms)
     except CalendarFetchError as exc:
-        logger.warning("Kalenderdaten nicht verfuegbar: %s", exc)
+        logger.warning("Kalenderdaten nicht verfügbar: %s", exc)
         return jsonify({"error": "calendar unavailable"}), 502
     except Exception as exc:
         logger.error("Fehler beim Laden/Parsen der ICS-Daten (%s)", type(exc).__name__)
