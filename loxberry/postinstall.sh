@@ -35,8 +35,8 @@ if [ "${CALDAV_SKIP_PIP_INSTALL:-0}" = "1" ]; then
     exit 0
 fi
 
-python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)' || {
-    echo "<ERROR> CalDAV Extended benötigt Python 3.9 oder neuer." >&2
+python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' || {
+    echo "<ERROR> CalDAV Extended benötigt Python 3.10 oder neuer." >&2
     exit 1
 }
 

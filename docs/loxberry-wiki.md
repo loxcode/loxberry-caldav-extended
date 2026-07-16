@@ -56,7 +56,7 @@ CalDAV Extended ist ein LoxBerry-Plugin und HTTP-Service für Nextcloud- und ICS
 
 ===== Voraussetzungen =====
 
-  * LoxBerry 3.0 oder neuer mit Python 3.9+
+  * LoxBerry 3.0 oder neuer mit Python 3.10+
   * Erreichbare ICS- oder Nextcloud-Kalender-URL
   * Optional Kalender-Benutzer und App-Passwort, falls die Kalender-URL nicht bereits einen geheimen Token enthält
   * Freier Service-Port, Standard ist 5000

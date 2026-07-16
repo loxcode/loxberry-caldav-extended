@@ -14,7 +14,7 @@ CalDAV4Lox-kompatiblen JSON-Format.
 - Neue Installationen sperren Dashboard und API, bis API-Zugangsdaten gesetzt
   oder der ungeschützte LAN-Zugriff ausdrücklich freigegeben wurde.
 - Aktualisierte, geprüfte Python-Abhängigkeiten ohne bekannte CVEs.
-- Erfordert LoxBerry 3.0 oder neuer und Python 3.9 oder neuer.
+- Erfordert LoxBerry 3.0 oder neuer und Python 3.10 oder neuer.
 
 - Hilfe-&-Anleitung-Aktion nutzt in der Pluginseite denselben Button-Typ
   und dieselbe Button-Klasse wie die anderen Kopfaktionen.
